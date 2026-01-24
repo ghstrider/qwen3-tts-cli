@@ -1,0 +1,194 @@
+#!/bin/bash
+#
+# Qwen3-TTS CLI - Generate speech from text
+#
+# Usage:
+#   tts "Your text here"
+#   tts "Your text here" -o output.wav
+#   tts "Your text here" -d /path/to/output/directory
+#   tts "Your text here" -l Chinese
+#   tts "Your text here" --clone voice.wav "Reference transcript"
+#
+# Options:
+#   -o, --output FILE      Output file path (default: auto-generated)
+#   -d, --dir DIR          Output directory (default: current directory)
+#   -l, --lang LANG        Language: Auto, English, Chinese, Japanese, Korean,
+#                          German, French, Russian, Portuguese, Spanish, Italian
+#   -m, --model MODEL      Model name (default: Qwen/Qwen3-TTS-12Hz-1.7B-Base)
+#   --clone FILE TEXT      Voice cloning: reference audio file and its transcript
+#   --device DEVICE        Device: cuda:0, cuda:1, mps, cpu (default: auto)
+#   -h, --help             Show this help message
+#
+# Examples:
+#   tts "Hello, how are you today?"
+#   tts "Hello world" -o greeting.wav
+#   tts "Hello world" -d ~/Desktop
+#   tts "你好世界" -l Chinese -o chinese.wav
+#   tts "Clone my voice" --clone my_voice.wav "This is my voice sample"
+#
+
+set -e
+
+# Get the directory where this script is located
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON_SCRIPT="$SCRIPT_DIR/tts_generate.py"
+VENV_DIR="$SCRIPT_DIR/.venv"
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+print_help() {
+    echo "Qwen3-TTS CLI - Generate speech from text"
+    echo ""
+    echo "Usage:"
+    echo "  tts \"Your text here\""
+    echo "  tts \"Your text here\" -o output.wav"
+    echo "  tts \"Your text here\" -d /path/to/output/directory"
+    echo "  tts \"Your text here\" -l Chinese"
+    echo "  tts \"Your text here\" --clone voice.wav \"Reference transcript\""
+    echo ""
+    echo "Options:"
+    echo "  -o, --output FILE      Output file path (default: auto-generated)"
+    echo "  -d, --dir DIR          Output directory (default: current directory)"
+    echo "  -l, --lang LANG        Language: Auto, English, Chinese, Japanese, Korean,"
+    echo "                         German, French, Russian, Portuguese, Spanish, Italian"
+    echo "  -m, --model MODEL      Model name (default: Qwen/Qwen3-TTS-12Hz-1.7B-Base)"
+    echo "  --clone FILE TEXT      Voice cloning: reference audio file and its transcript"
+    echo "  --device DEVICE        Device: cuda:0, cuda:1, mps, cpu (default: auto)"
+    echo "  -h, --help             Show this help message"
+    echo ""
+    echo "Examples:"
+    echo "  tts \"Hello, how are you today?\""
+    echo "  tts \"Hello world\" -o greeting.wav"
+    echo "  tts \"Hello world\" -d ~/Desktop"
+    echo "  tts \"你好世界\" -l Chinese -o chinese.wav"
+    echo "  tts \"Clone my voice\" --clone my_voice.wav \"This is my voice sample\""
+}
+
+# Check if Python script exists
+if [ ! -f "$PYTHON_SCRIPT" ]; then
+    echo -e "${RED}Error: Python script not found at $PYTHON_SCRIPT${NC}"
+    exit 1
+fi
+
+# Check if virtual environment exists, if not create it
+setup_venv() {
+    if [ ! -d "$VENV_DIR" ]; then
+        echo -e "${YELLOW}Setting up virtual environment...${NC}"
+        python3 -m venv "$VENV_DIR"
+        source "$VENV_DIR/bin/activate"
+        echo -e "${YELLOW}Installing dependencies...${NC}"
+        pip install --upgrade pip
+        pip install -r "$SCRIPT_DIR/requirements.txt"
+        echo -e "${GREEN}Setup complete!${NC}"
+    else
+        source "$VENV_DIR/bin/activate"
+    fi
+}
+
+# Parse arguments
+TEXT=""
+OUTPUT=""
+OUTPUT_DIR=""
+LANGUAGE="Auto"
+MODEL="Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+REF_AUDIO=""
+REF_TEXT=""
+DEVICE=""
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        -h|--help)
+            print_help
+            exit 0
+            ;;
+        -o|--output)
+            OUTPUT="$2"
+            shift 2
+            ;;
+        -d|--dir)
+            OUTPUT_DIR="$2"
+            shift 2
+            ;;
+        -l|--lang)
+            LANGUAGE="$2"
+            shift 2
+            ;;
+        -m|--model)
+            MODEL="$2"
+            shift 2
+            ;;
+        --clone)
+            REF_AUDIO="$2"
+            REF_TEXT="$3"
+            shift 3
+            ;;
+        --device)
+            DEVICE="$2"
+            shift 2
+            ;;
+        -*)
+            echo -e "${RED}Unknown option: $1${NC}"
+            print_help
+            exit 1
+            ;;
+        *)
+            if [ -z "$TEXT" ]; then
+                TEXT="$1"
+            else
+                echo -e "${RED}Error: Multiple text arguments provided${NC}"
+                print_help
+                exit 1
+            fi
+            shift
+            ;;
+    esac
+done
+
+# Check if text was provided
+if [ -z "$TEXT" ]; then
+    echo -e "${RED}Error: No text provided${NC}"
+    echo ""
+    print_help
+    exit 1
+fi
+
+# Setup virtual environment
+setup_venv
+
+# Build the command
+CMD="python \"$PYTHON_SCRIPT\" \"$TEXT\""
+
+if [ -n "$OUTPUT" ]; then
+    CMD="$CMD -o \"$OUTPUT\""
+fi
+
+if [ -n "$OUTPUT_DIR" ]; then
+    CMD="$CMD -d \"$OUTPUT_DIR\""
+fi
+
+if [ "$LANGUAGE" != "Auto" ]; then
+    CMD="$CMD -l \"$LANGUAGE\""
+fi
+
+if [ "$MODEL" != "Qwen/Qwen3-TTS-12Hz-1.7B-Base" ]; then
+    CMD="$CMD -m \"$MODEL\""
+fi
+
+if [ -n "$REF_AUDIO" ] && [ -n "$REF_TEXT" ]; then
+    CMD="$CMD --ref-audio \"$REF_AUDIO\" --ref-text \"$REF_TEXT\""
+fi
+
+if [ -n "$DEVICE" ]; then
+    CMD="$CMD --device \"$DEVICE\""
+fi
+
+# Run the command
+echo -e "${BLUE}Generating speech...${NC}"
+eval $CMD
+
+echo -e "${GREEN}Done!${NC}"
