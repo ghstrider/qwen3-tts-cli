@@ -6,17 +6,28 @@ Usage:
     python tts_generate.py "Your text here"
     python tts_generate.py "Your text here" --output /path/to/output.wav
     python tts_generate.py "Your text here" --language Chinese
+    python tts_generate.py "Your text here" --voice Vivian
     python tts_generate.py "Your text here" --ref-audio reference.wav --ref-text "Reference transcript"
 """
 
 import argparse
 import os
 import sys
-from pathlib import Path
 from datetime import datetime
 
 import torch
 import soundfile as sf
+
+
+# Available voices for CustomVoice model
+AVAILABLE_VOICES = {
+    "english": ["Ryan", "Aiden"],
+    "chinese": ["Vivian", "Serena", "Uncle_Fu", "Dylan", "Eric"],
+    "japanese": ["Ono_Anna"],
+    "korean": ["Sohee"],
+}
+
+DEFAULT_VOICE = "Ryan"  # English voice as default
 
 
 def get_device():
@@ -33,7 +44,9 @@ def generate_speech(
     text: str,
     output_path: str,
     language: str = "Auto",
-    model_name: str = "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    voice: str = None,
+    instruct: str = "",
+    model_name: str = None,
     ref_audio: str = None,
     ref_text: str = None,
     device: str = None,
@@ -45,6 +58,8 @@ def generate_speech(
         text: The text to convert to speech
         output_path: Path to save the output audio file
         language: Language of the text (Auto, English, Chinese, etc.)
+        voice: Voice name for CustomVoice model
+        instruct: Emotion/style instruction
         model_name: The Qwen3-TTS model to use
         ref_audio: Path to reference audio for voice cloning (optional)
         ref_text: Transcript of reference audio (optional)
@@ -54,6 +69,15 @@ def generate_speech(
 
     if device is None:
         device = get_device()
+
+    # Determine which model to use
+    use_voice_clone = ref_audio and ref_text
+
+    if model_name is None:
+        if use_voice_clone:
+            model_name = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+        else:
+            model_name = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 
     print(f"Loading model: {model_name}")
     print(f"Using device: {device}")
@@ -78,18 +102,21 @@ def generate_speech(
             attn_implementation=attn_impl,
         )
     except Exception as e:
-        print(f"Flash attention not available, using SDPA: {e}")
-        model = Qwen3TTSModel.from_pretrained(
-            model_name,
-            device_map=device,
-            dtype=dtype,
-            attn_implementation="sdpa",
-        )
+        if "flash" in str(e).lower():
+            print(f"Flash attention not available, using SDPA...")
+            model = Qwen3TTSModel.from_pretrained(
+                model_name,
+                device_map=device,
+                dtype=dtype,
+                attn_implementation="sdpa",
+            )
+        else:
+            raise
 
     print(f"Generating speech for: '{text[:50]}{'...' if len(text) > 50 else ''}'")
 
-    # Voice cloning mode
-    if ref_audio and ref_text:
+    # Voice cloning mode (with reference audio)
+    if use_voice_clone:
         print(f"Using voice cloning with reference: {ref_audio}")
         wavs, sr = model.generate_voice_clone(
             text=text,
@@ -97,20 +124,18 @@ def generate_speech(
             ref_audio=ref_audio,
             ref_text=ref_text,
         )
-    # Default generation (uses model's default voice)
+    # CustomVoice mode (with built-in voices)
     else:
-        # For Base model without reference, we need to provide a default reference
-        # Using a simple approach - the model expects voice cloning input
-        print("Generating with default voice...")
-        # Use a sample reference from the model's examples
-        default_ref_audio = "https://qianwen-res.oss-cn-beijing.aliyuncs.com/Qwen3-TTS-Repo/clone.wav"
-        default_ref_text = "Okay. Yeah. I resent you. I love you. I respect you. But you know what? You blew it!"
+        selected_voice = voice or DEFAULT_VOICE
+        print(f"Using voice: {selected_voice}")
+        if instruct:
+            print(f"With style: {instruct}")
 
-        wavs, sr = model.generate_voice_clone(
+        wavs, sr = model.generate_custom_voice(
             text=text,
             language=language,
-            ref_audio=default_ref_audio,
-            ref_text=default_ref_text,
+            speaker=selected_voice,
+            instruct=instruct,
         )
 
     # Ensure output directory exists
@@ -125,6 +150,17 @@ def generate_speech(
     return output_path
 
 
+def list_voices():
+    """Print available voices."""
+    print("\nAvailable voices:")
+    print("-" * 40)
+    for lang, voices in AVAILABLE_VOICES.items():
+        print(f"  {lang.capitalize()}: {', '.join(voices)}")
+    print("-" * 40)
+    print(f"  Default: {DEFAULT_VOICE}")
+    print()
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Generate speech from text using Qwen3-TTS",
@@ -133,9 +169,16 @@ def main():
 Examples:
   %(prog)s "Hello, world!"
   %(prog)s "Hello, world!" -o output.wav
-  %(prog)s "Hello, world!" -o /path/to/output.wav
-  %(prog)s "你好，世界！" -l Chinese
+  %(prog)s "Hello, world!" -v Aiden
+  %(prog)s "Hello, world!" -v Ryan --style "Very excited"
+  %(prog)s "你好，世界！" -l Chinese -v Vivian
   %(prog)s "Hello" --ref-audio voice.wav --ref-text "Reference transcript"
+
+Available Voices:
+  English: Ryan, Aiden
+  Chinese: Vivian, Serena, Uncle_Fu, Dylan, Eric
+  Japanese: Ono_Anna
+  Korean: Sohee
 
 Supported Languages:
   Auto, English, Chinese, Japanese, Korean, German, French,
@@ -146,6 +189,7 @@ Supported Languages:
     parser.add_argument(
         "text",
         type=str,
+        nargs="?",
         help="The text to convert to speech"
     )
 
@@ -173,10 +217,24 @@ Supported Languages:
     )
 
     parser.add_argument(
+        "-v", "--voice",
+        type=str,
+        default=None,
+        help=f"Voice to use (default: {DEFAULT_VOICE}). Use --list-voices to see all."
+    )
+
+    parser.add_argument(
+        "-s", "--style",
+        type=str,
+        default="",
+        help="Speaking style/emotion (e.g., 'Very happy', 'Angry', 'Whispering')"
+    )
+
+    parser.add_argument(
         "-m", "--model",
         type=str,
-        default="Qwen/Qwen3-TTS-12Hz-1.7B-Base",
-        help="Model to use (default: Qwen/Qwen3-TTS-12Hz-1.7B-Base)"
+        default=None,
+        help="Model to use (auto-selected based on options)"
     )
 
     parser.add_argument(
@@ -201,11 +259,28 @@ Supported Languages:
         help="Device to use (default: auto-detect)"
     )
 
+    parser.add_argument(
+        "--list-voices",
+        action="store_true",
+        help="List available voices and exit"
+    )
+
     args = parser.parse_args()
+
+    # Handle --list-voices
+    if args.list_voices:
+        list_voices()
+        sys.exit(0)
+
+    # Check if text was provided
+    if not args.text:
+        parser.error("Text argument is required")
 
     # Determine output path
     if args.output:
         output_path = args.output
+        # Expand ~ to home directory
+        output_path = os.path.expanduser(output_path)
         # If output is just a filename, prepend output_dir
         if not os.path.dirname(output_path):
             output_path = os.path.join(args.output_dir, output_path)
@@ -222,6 +297,8 @@ Supported Languages:
             text=args.text,
             output_path=output_path,
             language=args.language,
+            voice=args.voice,
+            instruct=args.style,
             model_name=args.model,
             ref_audio=args.ref_audio,
             ref_text=args.ref_text,
@@ -232,6 +309,8 @@ Supported Languages:
         sys.exit(1)
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
+        import traceback
+        traceback.print_exc()
         sys.exit(1)
 
 

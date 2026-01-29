@@ -6,25 +6,9 @@
 #   tts "Your text here"
 #   tts "Your text here" -o output.wav
 #   tts "Your text here" -d /path/to/output/directory
-#   tts "Your text here" -l Chinese
+#   tts "Your text here" -v Aiden
+#   tts "Your text here" -s "Very excited"
 #   tts "Your text here" --clone voice.wav "Reference transcript"
-#
-# Options:
-#   -o, --output FILE      Output file path (default: auto-generated)
-#   -d, --dir DIR          Output directory (default: current directory)
-#   -l, --lang LANG        Language: Auto, English, Chinese, Japanese, Korean,
-#                          German, French, Russian, Portuguese, Spanish, Italian
-#   -m, --model MODEL      Model name (default: Qwen/Qwen3-TTS-12Hz-1.7B-Base)
-#   --clone FILE TEXT      Voice cloning: reference audio file and its transcript
-#   --device DEVICE        Device: cuda:0, cuda:1, mps, cpu (default: auto)
-#   -h, --help             Show this help message
-#
-# Examples:
-#   tts "Hello, how are you today?"
-#   tts "Hello world" -o greeting.wav
-#   tts "Hello world" -d ~/Desktop
-#   tts "你好世界" -l Chinese -o chinese.wav
-#   tts "Clone my voice" --clone my_voice.wav "This is my voice sample"
 #
 
 set -e
@@ -47,26 +31,35 @@ print_help() {
     echo "Usage:"
     echo "  tts \"Your text here\""
     echo "  tts \"Your text here\" -o output.wav"
-    echo "  tts \"Your text here\" -d /path/to/output/directory"
-    echo "  tts \"Your text here\" -l Chinese"
-    echo "  tts \"Your text here\" --clone voice.wav \"Reference transcript\""
+    echo "  tts \"Your text here\" -d /path/to/directory"
+    echo "  tts \"Your text here\" -v Aiden"
+    echo "  tts \"Your text here\" -s \"Very excited\""
+    echo "  tts \"Your text here\" --clone voice.wav \"Transcript\""
     echo ""
     echo "Options:"
     echo "  -o, --output FILE      Output file path (default: auto-generated)"
     echo "  -d, --dir DIR          Output directory (default: current directory)"
-    echo "  -l, --lang LANG        Language: Auto, English, Chinese, Japanese, Korean,"
-    echo "                         German, French, Russian, Portuguese, Spanish, Italian"
-    echo "  -m, --model MODEL      Model name (default: Qwen/Qwen3-TTS-12Hz-1.7B-Base)"
-    echo "  --clone FILE TEXT      Voice cloning: reference audio file and its transcript"
-    echo "  --device DEVICE        Device: cuda:0, cuda:1, mps, cpu (default: auto)"
+    echo "  -l, --lang LANG        Language: Auto, English, Chinese, Japanese, etc."
+    echo "  -v, --voice VOICE      Voice: Ryan, Aiden, Vivian, Serena, etc."
+    echo "  -s, --style STYLE      Speaking style: 'Happy', 'Angry', 'Whispering'"
+    echo "  -m, --model MODEL      Model name (auto-selected by default)"
+    echo "  --clone FILE TEXT      Voice cloning: audio file and its transcript"
+    echo "  --device DEVICE        Device: cuda:0, cuda:1, mps, cpu (auto-detect)"
+    echo "  --list-voices          Show available voices"
     echo "  -h, --help             Show this help message"
+    echo ""
+    echo "Available Voices:"
+    echo "  English: Ryan (default), Aiden"
+    echo "  Chinese: Vivian, Serena, Uncle_Fu, Dylan, Eric"
+    echo "  Japanese: Ono_Anna"
+    echo "  Korean: Sohee"
     echo ""
     echo "Examples:"
     echo "  tts \"Hello, how are you today?\""
     echo "  tts \"Hello world\" -o greeting.wav"
     echo "  tts \"Hello world\" -d ~/Desktop"
-    echo "  tts \"你好世界\" -l Chinese -o chinese.wav"
-    echo "  tts \"Clone my voice\" --clone my_voice.wav \"This is my voice sample\""
+    echo "  tts \"I am so excited!\" -v Aiden -s \"Very enthusiastic\""
+    echo "  tts \"你好世界\" -l Chinese -v Vivian"
 }
 
 # Check if Python script exists
@@ -78,13 +71,14 @@ fi
 # Check if virtual environment exists, if not create it
 setup_venv() {
     if [ ! -d "$VENV_DIR" ]; then
-        echo -e "${YELLOW}Setting up virtual environment...${NC}"
+        echo -e "${YELLOW}Setting up virtual environment (first run)...${NC}"
         python3 -m venv "$VENV_DIR"
         source "$VENV_DIR/bin/activate"
         echo -e "${YELLOW}Installing dependencies...${NC}"
-        pip install --upgrade pip
-        pip install -r "$SCRIPT_DIR/requirements.txt"
+        pip install --upgrade pip -q
+        pip install -r "$SCRIPT_DIR/requirements.txt" -q
         echo -e "${GREEN}Setup complete!${NC}"
+        echo ""
     else
         source "$VENV_DIR/bin/activate"
     fi
@@ -94,17 +88,24 @@ setup_venv() {
 TEXT=""
 OUTPUT=""
 OUTPUT_DIR=""
-LANGUAGE="Auto"
-MODEL="Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+LANGUAGE=""
+VOICE=""
+STYLE=""
+MODEL=""
 REF_AUDIO=""
 REF_TEXT=""
 DEVICE=""
+LIST_VOICES=false
 
 while [[ $# -gt 0 ]]; do
     case $1 in
         -h|--help)
             print_help
             exit 0
+            ;;
+        --list-voices)
+            LIST_VOICES=true
+            shift
             ;;
         -o|--output)
             OUTPUT="$2"
@@ -116,6 +117,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         -l|--lang)
             LANGUAGE="$2"
+            shift 2
+            ;;
+        -v|--voice)
+            VOICE="$2"
+            shift 2
+            ;;
+        -s|--style)
+            STYLE="$2"
             shift 2
             ;;
         -m|--model)
@@ -149,6 +158,15 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Setup virtual environment
+setup_venv
+
+# Handle --list-voices
+if [ "$LIST_VOICES" = true ]; then
+    python "$PYTHON_SCRIPT" --list-voices
+    exit 0
+fi
+
 # Check if text was provided
 if [ -z "$TEXT" ]; then
     echo -e "${RED}Error: No text provided${NC}"
@@ -156,9 +174,6 @@ if [ -z "$TEXT" ]; then
     print_help
     exit 1
 fi
-
-# Setup virtual environment
-setup_venv
 
 # Build the command
 CMD="python \"$PYTHON_SCRIPT\" \"$TEXT\""
@@ -171,11 +186,19 @@ if [ -n "$OUTPUT_DIR" ]; then
     CMD="$CMD -d \"$OUTPUT_DIR\""
 fi
 
-if [ "$LANGUAGE" != "Auto" ]; then
+if [ -n "$LANGUAGE" ]; then
     CMD="$CMD -l \"$LANGUAGE\""
 fi
 
-if [ "$MODEL" != "Qwen/Qwen3-TTS-12Hz-1.7B-Base" ]; then
+if [ -n "$VOICE" ]; then
+    CMD="$CMD -v \"$VOICE\""
+fi
+
+if [ -n "$STYLE" ]; then
+    CMD="$CMD -s \"$STYLE\""
+fi
+
+if [ -n "$MODEL" ]; then
     CMD="$CMD -m \"$MODEL\""
 fi
 
