@@ -107,7 +107,7 @@ To use `tts` command from anywhere:
 
 ```bash
 # Add to your ~/.bashrc or ~/.zshrc
-export PATH="$PATH:/Users/ankushsingh/qwen3-tts-cli"
+export PATH="$PATH:/Users/<username>/qwen3-tts-cli"
 
 # Then reload
 source ~/.bashrc  # or source ~/.zshrc
